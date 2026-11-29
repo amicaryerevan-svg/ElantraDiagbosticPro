@@ -4,6 +4,8 @@
 
 The app exposes phone-stored music through Media3 `MediaLibraryService` and `MediaLibrarySession`. Android Auto renders its own driver-optimized browsing and playback interface; the phone Activity is not projected onto the car display.
 
+Version 1.19 keeps the version 1.18 artist folders and runs MediaStore-backed browse and playback-resolution queries on a dedicated single-thread worker. The MediaLibraryService callbacks return pending futures instead of doing provider I/O on the player/application callback thread. The worker is closed with the service; queued work is allowed to finish so pending futures are not abandoned.
+
 Version 1.18 organizes the local library into two root folders:
 
 - **Все композиции** — the existing flat, title-sorted list of local audio files.
