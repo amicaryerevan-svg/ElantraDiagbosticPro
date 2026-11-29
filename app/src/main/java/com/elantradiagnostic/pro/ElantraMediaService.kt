@@ -158,8 +158,6 @@ class ElantraMediaService : MediaLibraryService() {
         }
     }
 
-    }
-
     override fun onCreate() {
         super.onCreate()
         mediaLibraryTaskRunner = MediaLibraryTaskRunner()
