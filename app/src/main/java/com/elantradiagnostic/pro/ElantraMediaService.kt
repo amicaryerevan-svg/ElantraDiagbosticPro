@@ -28,6 +28,7 @@ import java.util.Locale
 class ElantraMediaService : MediaLibraryService() {
 
     private var librarySession: MediaLibrarySession? = null
+    private var mediaLibraryTaskRunner: MediaLibraryTaskRunner? = null
 
     private val libraryCallback = object : MediaLibrarySession.Callback {
         override fun onAddMediaItems(
@@ -35,17 +36,15 @@ class ElantraMediaService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: List<MediaItem>
         ): ListenableFuture<List<MediaItem>> {
-            // Legacy MediaBrowser clients (including Android Auto integrations) can
-            // request playback by mediaId without carrying the original content URI.
-            // Resolve those IDs against the current MediaStore library before ExoPlayer
-            // receives the playlist. Removed files and unknown IDs are not playable.
-            val availableItems = queryLocalAudio().associateBy { it.mediaId }
-            val resolvedIds = MediaLibraryItemResolver.resolveIds(
-                mediaItems.map { it.mediaId },
-                availableItems.keys
-            )
-            val resolvedItems = resolvedIds.mapNotNull(availableItems::get)
-            return Futures.immediateFuture(resolvedItems)
+            // Resolve legacy media IDs against MediaStore without blocking the player thread.
+            return submitLibraryTask(fallback = { emptyList() }) {
+                val availableItems = queryLocalAudio().associateBy { it.mediaId }
+                val resolvedIds = MediaLibraryItemResolver.resolveIds(
+                    mediaItems.map { it.mediaId },
+                    availableItems.keys
+                )
+                resolvedIds.mapNotNull(availableItems::get)
+            }
         }
 
         override fun onGetLibraryRoot(
@@ -64,45 +63,53 @@ class ElantraMediaService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            val children: List<MediaItem> = when (parentId) {
-                MediaLibraryBrowseIds.ROOT -> listOf(
-                    categoryItem(
-                        MediaLibraryBrowseIds.ALL_TRACKS,
-                        "Все композиции",
-                        "Вся музыка, сохранённая на телефоне"
-                    ),
-                    categoryItem(
-                        MediaLibraryBrowseIds.ARTISTS,
-                        "Исполнители",
-                        "Музыка по исполнителям"
+            return submitLibraryTask(
+                fallback = {
+                    LibraryResult.ofItemList(ImmutableList.copyOf(emptyList<MediaItem>()), params)
+                }
+            ) {
+                val children: List<MediaItem> = when (parentId) {
+                    MediaLibraryBrowseIds.ROOT -> listOf(
+                        categoryItem(
+                            MediaLibraryBrowseIds.ALL_TRACKS,
+                            "Все композиции",
+                            "Вся музыка, сохранённая на телефоне"
+                        ),
+                        categoryItem(
+                            MediaLibraryBrowseIds.ARTISTS,
+                            "Исполнители",
+                            "Музыка по исполнителям"
+                        )
                     )
-                )
 
-                MediaLibraryBrowseIds.ALL_TRACKS -> queryLocalAudio()
+                    MediaLibraryBrowseIds.ALL_TRACKS -> queryLocalAudio()
 
-                MediaLibraryBrowseIds.ARTISTS -> artistFolders(queryLocalAudio())
+                    MediaLibraryBrowseIds.ARTISTS -> artistFolders(queryLocalAudio())
 
-                else -> {
-                    val artist = MediaLibraryBrowseIds.artistName(parentId)
-                    if (artist == null) {
-                        emptyList()
-                    } else {
-                        queryLocalAudio().filter { trackArtist(it).equals(artist, ignoreCase = true) }
+                    else -> {
+                        val artist = MediaLibraryBrowseIds.artistName(parentId)
+                        if (artist == null) {
+                            emptyList()
+                        } else {
+                            queryLocalAudio().filter {
+                                trackArtist(it).equals(artist, ignoreCase = true)
+                            }
+                        }
                     }
                 }
-            }
 
-            // Media3 supplies pageSize > 0. Keep defensive bounds for unusual legacy clients.
-            val safePage = page.coerceAtLeast(0).toLong()
-            val safePageSize = pageSize.coerceAtLeast(1).toLong()
-            val start = (safePage * safePageSize)
-                .coerceAtMost(children.size.toLong())
-                .toInt()
-            val end = (start.toLong() + safePageSize)
-                .coerceAtMost(children.size.toLong())
-                .toInt()
-            val pageItems = ImmutableList.copyOf(children.subList(start, end))
-            return Futures.immediateFuture(LibraryResult.ofItemList(pageItems, params))
+                // Media3 supplies pageSize > 0. Keep defensive bounds for unusual legacy clients.
+                val safePage = page.coerceAtLeast(0).toLong()
+                val safePageSize = pageSize.coerceAtLeast(1).toLong()
+                val start = (safePage * safePageSize)
+                    .coerceAtMost(children.size.toLong())
+                    .toInt()
+                val end = (start.toLong() + safePageSize)
+                    .coerceAtMost(children.size.toLong())
+                    .toInt()
+                val pageItems = ImmutableList.copyOf(children.subList(start, end))
+                LibraryResult.ofItemList(pageItems, params)
+            }
         }
 
         override fun onGetItem(
@@ -110,43 +117,52 @@ class ElantraMediaService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             mediaId: String
         ): ListenableFuture<LibraryResult<MediaItem>> {
-            val item = when (mediaId) {
-                MediaLibraryBrowseIds.ROOT -> rootItem()
-                MediaLibraryBrowseIds.ALL_TRACKS -> categoryItem(
-                    MediaLibraryBrowseIds.ALL_TRACKS,
-                    "Все композиции",
-                    "Вся музыка, сохранённая на телефоне"
-                )
-                MediaLibraryBrowseIds.ARTISTS -> categoryItem(
-                    MediaLibraryBrowseIds.ARTISTS,
-                    "Исполнители",
-                    "Музыка по исполнителям"
-                )
-                else -> {
-                    val tracks = queryLocalAudio()
-                    val artist = MediaLibraryBrowseIds.artistName(mediaId)
-                    if (artist != null) {
-                        if (tracks.any { trackArtist(it).equals(artist, ignoreCase = true) }) {
-                            artistFolderItem(artist)
+            return submitLibraryTask(
+                fallback = {
+                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
+                }
+            ) {
+                val item = when (mediaId) {
+                    MediaLibraryBrowseIds.ROOT -> rootItem()
+                    MediaLibraryBrowseIds.ALL_TRACKS -> categoryItem(
+                        MediaLibraryBrowseIds.ALL_TRACKS,
+                        "Все композиции",
+                        "Вся музыка, сохранённая на телефоне"
+                    )
+                    MediaLibraryBrowseIds.ARTISTS -> categoryItem(
+                        MediaLibraryBrowseIds.ARTISTS,
+                        "Исполнители",
+                        "Музыка по исполнителям"
+                    )
+                    else -> {
+                        val tracks = queryLocalAudio()
+                        val artist = MediaLibraryBrowseIds.artistName(mediaId)
+                        if (artist != null) {
+                            if (tracks.any { trackArtist(it).equals(artist, ignoreCase = true) }) {
+                                artistFolderItem(artist)
+                            } else {
+                                null
+                            }
                         } else {
-                            null
+                            tracks.firstOrNull { it.mediaId == mediaId }
                         }
-                    } else {
-                        tracks.firstOrNull { it.mediaId == mediaId }
                     }
                 }
-            }
 
-            return if (item != null) {
-                Futures.immediateFuture(LibraryResult.ofItem(item, null))
-            } else {
-                Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                if (item != null) {
+                    LibraryResult.ofItem(item, null)
+                } else {
+                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
+                }
             }
         }
     }
 
+    }
+
     override fun onCreate() {
         super.onCreate()
+        mediaLibraryTaskRunner = MediaLibraryTaskRunner()
         val player = ExoPlayer.Builder(this).build()
         librarySession = MediaLibrarySession.Builder(this, player, libraryCallback).build()
     }
@@ -156,12 +172,26 @@ class ElantraMediaService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        mediaLibraryTaskRunner?.close()
+        mediaLibraryTaskRunner = null
         librarySession?.run {
             player.release()
             release()
         }
         librarySession = null
         super.onDestroy()
+    }
+
+    private fun <T> submitLibraryTask(
+        fallback: () -> T,
+        task: () -> T
+    ): ListenableFuture<T> {
+        val runner = mediaLibraryTaskRunner
+        return if (runner != null) {
+            runner.submit(fallback, task)
+        } else {
+            Futures.immediateFuture(fallback())
+        }
     }
 
     private fun rootItem(): MediaItem =
