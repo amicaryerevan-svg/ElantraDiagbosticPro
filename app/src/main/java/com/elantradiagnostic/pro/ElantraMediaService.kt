@@ -1,14 +1,22 @@
 package com.elantradiagnostic.pro
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.MediaMetadata
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.LibraryResult
@@ -17,6 +25,7 @@ import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.LinkedHashSet
 import java.util.Locale
 
 /**
@@ -29,6 +38,20 @@ class ElantraMediaService : MediaLibraryService() {
 
     private var librarySession: MediaLibrarySession? = null
     private var mediaLibraryTaskRunner: MediaLibraryTaskRunner? = null
+    private val mediaLibraryHandler = Handler(Looper.getMainLooper())
+    private val recentlyBrowsedArtistFolderIds = LinkedHashSet<String>()
+    private var mediaStoreObserver: ContentObserver? = null
+    private var permissionReceiverRegistered = false
+
+    private val refreshMediaLibraryRunnable = Runnable {
+        notifySubscribedBrowsersOfLibraryChanges()
+    }
+
+    private val audioPermissionChangedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            scheduleMediaLibraryRefresh()
+        }
+    }
 
     private val libraryCallback = object : MediaLibrarySession.Callback {
         override fun onAddMediaItems(
@@ -63,6 +86,7 @@ class ElantraMediaService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            rememberArtistFolder(parentId)
             return submitLibraryTask(
                 fallback = {
                     LibraryResult.ofItemList(ImmutableList.copyOf(emptyList<MediaItem>()), params)
@@ -163,6 +187,8 @@ class ElantraMediaService : MediaLibraryService() {
         mediaLibraryTaskRunner = MediaLibraryTaskRunner()
         val player = ExoPlayer.Builder(this).build()
         librarySession = MediaLibrarySession.Builder(this, player, libraryCallback).build()
+        registerMediaStoreObserver()
+        registerAudioPermissionChangedReceiver()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -170,6 +196,24 @@ class ElantraMediaService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        mediaLibraryHandler.removeCallbacks(refreshMediaLibraryRunnable)
+        mediaStoreObserver?.let { observer ->
+            try {
+                contentResolver.unregisterContentObserver(observer)
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Unable to unregister MediaStore observer", error)
+            }
+        }
+        mediaStoreObserver = null
+        if (permissionReceiverRegistered) {
+            try {
+                unregisterReceiver(audioPermissionChangedReceiver)
+            } catch (error: IllegalArgumentException) {
+                Log.w(TAG, "Audio permission receiver was already unregistered", error)
+            }
+            permissionReceiverRegistered = false
+        }
+
         mediaLibraryTaskRunner?.close()
         mediaLibraryTaskRunner = null
         librarySession?.run {
@@ -179,6 +223,85 @@ class ElantraMediaService : MediaLibraryService() {
         librarySession = null
         super.onDestroy()
     }
+
+    private fun registerMediaStoreObserver() {
+        if (mediaStoreObserver != null) return
+
+        val observer = object : ContentObserver(mediaLibraryHandler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                scheduleMediaLibraryRefresh()
+            }
+        }
+
+        try {
+            contentResolver.registerContentObserver(audioCollectionUri(), true, observer)
+            mediaStoreObserver = observer
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Unable to observe MediaStore audio changes", error)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun registerAudioPermissionChangedReceiver() {
+        val filter = IntentFilter(ACTION_AUDIO_LIBRARY_PERMISSION_CHANGED)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(
+                    audioPermissionChangedReceiver,
+                    filter,
+                    Context.RECEIVER_NOT_EXPORTED
+                )
+            } else {
+                registerReceiver(audioPermissionChangedReceiver, filter)
+            }
+            permissionReceiverRegistered = true
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Unable to register audio permission receiver", error)
+        }
+    }
+
+    private fun scheduleMediaLibraryRefresh() {
+        mediaLibraryHandler.removeCallbacks(refreshMediaLibraryRunnable)
+        mediaLibraryHandler.postDelayed(
+            refreshMediaLibraryRunnable,
+            MEDIA_LIBRARY_REFRESH_DEBOUNCE_MS
+        )
+    }
+
+    private fun rememberArtistFolder(parentId: String) {
+        if (MediaLibraryBrowseIds.artistName(parentId) == null) return
+
+        synchronized(recentlyBrowsedArtistFolderIds) {
+            recentlyBrowsedArtistFolderIds.remove(parentId)
+            recentlyBrowsedArtistFolderIds.add(parentId)
+            while (recentlyBrowsedArtistFolderIds.size > MAX_REMEMBERED_ARTIST_FOLDERS) {
+                val oldest = recentlyBrowsedArtistFolderIds.firstOrNull() ?: break
+                recentlyBrowsedArtistFolderIds.remove(oldest)
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun notifySubscribedBrowsersOfLibraryChanges() {
+        val session = librarySession ?: return
+        val recentlyBrowsed = synchronized(recentlyBrowsedArtistFolderIds) {
+            recentlyBrowsedArtistFolderIds.toList()
+        }
+
+        MediaLibraryRefreshTargets.parentIds(recentlyBrowsed).forEach { parentId ->
+            session.getSubscribedControllers(parentId).forEach { browser ->
+                // MAX_VALUE means the item count is unknown; the browser should fetch again.
+                session.notifyChildrenChanged(browser, parentId, Int.MAX_VALUE, null)
+            }
+        }
+    }
+
+    private fun audioCollectionUri(): Uri =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
 
     private fun <T> submitLibraryTask(
         fallback: () -> T,
@@ -260,11 +383,7 @@ class ElantraMediaService : MediaLibraryService() {
         if (!hasAudioPermission()) return emptyList()
 
         return try {
-            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-            } else {
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            }
+            val collection = audioCollectionUri()
             val projection = arrayOf(
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,
@@ -322,6 +441,10 @@ class ElantraMediaService : MediaLibraryService() {
     }
 
     companion object {
+        internal const val ACTION_AUDIO_LIBRARY_PERMISSION_CHANGED =
+            "com.elantradiagnostic.pro.ACTION_AUDIO_LIBRARY_PERMISSION_CHANGED"
+        private const val MEDIA_LIBRARY_REFRESH_DEBOUNCE_MS = 600L
+        private const val MAX_REMEMBERED_ARTIST_FOLDERS = 64
         private const val TAG = "ElantraMediaService"
         private const val UNKNOWN_ARTIST = "Неизвестный исполнитель"
     }
