@@ -178,7 +178,7 @@ class MainActivity : Activity() {
         addButton(layout, "🎨  Оформление Sport / Neon") { showThemePicker() }
 
         addButton(layout, "ℹ️  О приложении") {
-            showInfo("Elantra Diagnostic Pro", "Версия 1.19\nHyundai Elantra 2021 SEL 2.0L\n\nРежим без OBD2 помогает оценить возможные причины симптомов, но не считывает данные ЭБУ.")
+            showInfo("Elantra Diagnostic Pro", "Версия 1.20\nHyundai Elantra 2021 SEL 2.0L\n\nРежим без OBD2 помогает оценить возможные причины симптомов, но не считывает данные ЭБУ.")
         }
 
         val footer = TextView(this).apply {
@@ -819,6 +819,13 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun notifyMediaLibraryAudioPermissionChanged() {
+        sendBroadcast(
+            Intent(ElantraMediaService.ACTION_AUDIO_LIBRARY_PERMISSION_CHANGED)
+                .setPackage(packageName)
+        )
+    }
+
     private fun requestLocalAudioAccess() {
         val permission = if (Build.VERSION.SDK_INT >= 33) {
             Manifest.permission.READ_MEDIA_AUDIO
@@ -827,6 +834,7 @@ class MainActivity : Activity() {
         }
 
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            notifyMediaLibraryAudioPermissionChanged()
             showInfo(
                 "Android Auto — музыка",
                 "Доступ к аудиофайлам уже разрешён. Подключи телефон к Android Auto и открой Elantra Diagnostic Pro в списке медиаприложений. В библиотеке появятся поддерживаемые музыкальные файлы, сохранённые на телефоне."
@@ -845,6 +853,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUDIO_PERMISSION) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                notifyMediaLibraryAudioPermissionChanged()
                 showInfo(
                     "Доступ разрешён",
                     "Теперь подключи телефон к Android Auto. Открой список медиаприложений и выбери Elantra Diagnostic Pro. Если музыка не появилась, проверь, что на телефоне есть локальные аудиофайлы."
