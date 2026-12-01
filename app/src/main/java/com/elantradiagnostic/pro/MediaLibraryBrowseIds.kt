@@ -1,5 +1,8 @@
 package com.elantradiagnostic.pro
 
+import java.net.URLDecoder
+import java.net.URLEncoder
+
 /**
  * Stable IDs for the hierarchical local-audio tree exposed to Android Auto.
  * Album IDs use MediaStore's album row ID; artist IDs are URL-encoded names.
