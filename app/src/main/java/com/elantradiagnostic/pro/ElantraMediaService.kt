@@ -437,7 +437,7 @@ class ElantraMediaService : MediaLibraryService() {
         tracks
             .distinctBy(::trackAlbumStoreId)
             .sortedWith(
-                compareBy<MediaItem>(String.CASE_INSENSITIVE_ORDER) { trackAlbum(it) }
+                compareBy<MediaItem, String>(String.CASE_INSENSITIVE_ORDER) { trackAlbum(it) }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { trackArtist(it) }
             )
             .map {
