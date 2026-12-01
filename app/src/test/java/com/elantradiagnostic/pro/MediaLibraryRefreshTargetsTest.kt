@@ -6,37 +6,54 @@ import org.junit.Test
 class MediaLibraryRefreshTargetsTest {
 
     @Test
-    fun alwaysRefreshesTrackAndArtistCategories() {
+    fun alwaysRefreshesTrackArtistAndAlbumCategories() {
         assertEquals(
-            listOf(MediaLibraryBrowseIds.ALL_TRACKS, MediaLibraryBrowseIds.ARTISTS),
+            listOf(
+                MediaLibraryBrowseIds.ALL_TRACKS,
+                MediaLibraryBrowseIds.ARTISTS,
+                MediaLibraryBrowseIds.ALBUMS
+            ),
             MediaLibraryRefreshTargets.parentIds(emptyList())
         )
     }
 
     @Test
-    fun includesOnlyDistinctValidArtistFolders() {
+    fun includesOnlyDistinctValidArtistAndAlbumFolders() {
         val artistId = MediaLibraryBrowseIds.artistId("Исполнитель / Live")
+        val albumId = MediaLibraryBrowseIds.albumId(73L)
         assertEquals(
             listOf(
                 MediaLibraryBrowseIds.ALL_TRACKS,
                 MediaLibraryBrowseIds.ARTISTS,
-                artistId
+                MediaLibraryBrowseIds.ALBUMS,
+                artistId,
+                albumId
             ),
             MediaLibraryRefreshTargets.parentIds(
-                listOf(artistId, MediaLibraryBrowseIds.ROOT, artistId, "invalid")
+                listOf(artistId, MediaLibraryBrowseIds.ROOT, artistId, "invalid"),
+                listOf(albumId, MediaLibraryBrowseIds.ALBUMS, albumId, "invalid")
             )
         )
     }
 
     @Test
-    fun doesNotRefreshTheStableRootOrMalformedArtistIds() {
+    fun doesNotRefreshStableRootOrMalformedFolderIds() {
         assertEquals(
-            listOf(MediaLibraryBrowseIds.ALL_TRACKS, MediaLibraryBrowseIds.ARTISTS),
+            listOf(
+                MediaLibraryBrowseIds.ALL_TRACKS,
+                MediaLibraryBrowseIds.ARTISTS,
+                MediaLibraryBrowseIds.ALBUMS
+            ),
             MediaLibraryRefreshTargets.parentIds(
                 listOf(
                     MediaLibraryBrowseIds.ROOT,
                     "elantra_local_music:artist:",
                     "elantra_local_music:artist:%ZZ"
+                ),
+                listOf(
+                    MediaLibraryBrowseIds.ROOT,
+                    "elantra_local_music:album:",
+                    "elantra_local_music:album:-1"
                 )
             )
         )
