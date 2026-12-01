@@ -6,7 +6,7 @@ The app exposes phone-stored music through Media3 `MediaLibraryService` and `Med
 
 Version 1.19 keeps the version 1.18 artist folders and runs MediaStore-backed browse and playback-resolution queries on a dedicated single-thread worker. The MediaLibraryService callbacks return pending futures instead of doing provider I/O on the player/application callback thread. The worker is closed with the service; queued work is allowed to finish so pending futures are not abandoned.
 
-Version 1.20 observes the MediaStore audio collection while the media service is running. Bursts of provider notifications are coalesced for 600 ms, then the service calls Media3 `notifyChildrenChanged` only for browsers subscribed to the affected folders: **Все композиции**, **Исполнители**, and up to 64 recently opened artist folders. The observer and pending refresh callback are removed when the service is destroyed; there is no periodic polling.
+Version 1.20 observes the MediaStore audio collection while the media service is running. Version 1.21 adds an **Альбомы** root folder. Album folders use the MediaStore album row ID as their stable browse ID, and each track carries that ID in Media3 metadata extras so opening an album returns only its tracks. The service refreshes the album category and up to 64 recently opened album folders when audio changes. Bursts of provider notifications are coalesced for 600 ms, then the service calls Media3 `notifyChildrenChanged` only for browsers subscribed to the affected folders: **Все композиции**, **Исполнители**, and up to 64 recently opened artist folders. The observer and pending refresh callback are removed when the service is destroyed; there is no periodic polling.
 
 When the user grants or re-confirms the audio-library permission in the phone Activity, it sends a package-scoped, non-exported service event so an already-running Android Auto media browser can refresh. If the service is not running, the next browser request reads the current permission and MediaStore contents. The app still requests only audio-library access and does not modify or delete media files.
 
@@ -14,6 +14,7 @@ Version 1.18 organizes the local library into two root folders:
 
 - **Все композиции** — the existing flat, title-sorted list of local audio files.
 - **Исполнители** — a case-insensitively sorted list of artist folders. Opening an artist shows only that artist's available tracks.
+- **Альбомы** — a case-insensitively sorted list of album folders. Opening an album shows the tracks that share its MediaStore album ID. Tracks without album metadata are grouped under **Без альбома**.
 
 Artist folder IDs are URL-encoded and stable for the artist name, including names containing spaces, punctuation or non-Latin characters. Missing or revoked audio permission returns an empty library instead of crashing the service. The existing `onAddMediaItems` resolver still checks playback requests against current MediaStore items, so folder IDs, unknown IDs and removed files are not sent to ExoPlayer as tracks.
 
