@@ -40,6 +40,7 @@ class ElantraMediaService : MediaLibraryService() {
     private var mediaLibraryTaskRunner: MediaLibraryTaskRunner? = null
     private val mediaLibraryHandler = Handler(Looper.getMainLooper())
     private val recentlyBrowsedArtistFolderIds = LinkedHashSet<String>()
+    private val recentlyBrowsedAlbumFolderIds = LinkedHashSet<String>()
     private var mediaStoreObserver: ContentObserver? = null
     private var permissionReceiverRegistered = false
 
@@ -87,6 +88,7 @@ class ElantraMediaService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             rememberArtistFolder(parentId)
+            rememberAlbumFolder(parentId)
             return submitLibraryTask(
                 fallback = {
                     LibraryResult.ofItemList(ImmutableList.copyOf(emptyList<MediaItem>()), params)
@@ -103,21 +105,29 @@ class ElantraMediaService : MediaLibraryService() {
                             MediaLibraryBrowseIds.ARTISTS,
                             "Исполнители",
                             "Музыка по исполнителям"
+                        ),
+                        categoryItem(
+                            MediaLibraryBrowseIds.ALBUMS,
+                            "Альбомы",
+                            "Музыка по альбомам"
                         )
                     )
 
                     MediaLibraryBrowseIds.ALL_TRACKS -> queryLocalAudio()
 
                     MediaLibraryBrowseIds.ARTISTS -> artistFolders(queryLocalAudio())
+                    MediaLibraryBrowseIds.ALBUMS -> albumFolders(queryLocalAudio())
 
                     else -> {
+                        val tracks = queryLocalAudio()
+                        val albumStoreId = MediaLibraryBrowseIds.albumStoreId(parentId)
                         val artist = MediaLibraryBrowseIds.artistName(parentId)
-                        if (artist == null) {
-                            emptyList()
-                        } else {
-                            queryLocalAudio().filter {
+                        when {
+                            albumStoreId != null -> tracks.filter { trackAlbumStoreId(it) == albumStoreId }
+                            artist != null -> tracks.filter {
                                 trackArtist(it).equals(artist, ignoreCase = true)
                             }
+                            else -> emptyList()
                         }
                     }
                 }
@@ -158,17 +168,29 @@ class ElantraMediaService : MediaLibraryService() {
                         "Исполнители",
                         "Музыка по исполнителям"
                     )
+                    MediaLibraryBrowseIds.ALBUMS -> categoryItem(
+                        MediaLibraryBrowseIds.ALBUMS,
+                        "Альбомы",
+                        "Музыка по альбомам"
+                    )
                     else -> {
                         val tracks = queryLocalAudio()
+                        val albumStoreId = MediaLibraryBrowseIds.albumStoreId(mediaId)
                         val artist = MediaLibraryBrowseIds.artistName(mediaId)
-                        if (artist != null) {
-                            if (tracks.any { trackArtist(it).equals(artist, ignoreCase = true) }) {
-                                artistFolderItem(artist)
-                            } else {
-                                null
+                        when {
+                            albumStoreId != null -> {
+                                tracks.firstOrNull { trackAlbumStoreId(it) == albumStoreId }?.let {
+                                    albumFolderItem(albumStoreId, trackAlbum(it), trackArtist(it))
+                                }
                             }
-                        } else {
-                            tracks.firstOrNull { it.mediaId == mediaId }
+                            artist != null -> {
+                                if (tracks.any { trackArtist(it).equals(artist, ignoreCase = true) }) {
+                                    artistFolderItem(artist)
+                                } else {
+                                    null
+                                }
+                            }
+                            else -> tracks.firstOrNull { it.mediaId == mediaId }
                         }
                     }
                 }
@@ -281,14 +303,30 @@ class ElantraMediaService : MediaLibraryService() {
         }
     }
 
+    private fun rememberAlbumFolder(parentId: String) {
+        if (MediaLibraryBrowseIds.albumStoreId(parentId) == null) return
+
+        synchronized(recentlyBrowsedAlbumFolderIds) {
+            recentlyBrowsedAlbumFolderIds.remove(parentId)
+            recentlyBrowsedAlbumFolderIds.add(parentId)
+            while (recentlyBrowsedAlbumFolderIds.size > MAX_REMEMBERED_ALBUM_FOLDERS) {
+                val oldest = recentlyBrowsedAlbumFolderIds.firstOrNull() ?: break
+                recentlyBrowsedAlbumFolderIds.remove(oldest)
+            }
+        }
+    }
+
     @OptIn(UnstableApi::class)
     private fun notifySubscribedBrowsersOfLibraryChanges() {
         val session = librarySession ?: return
-        val recentlyBrowsed = synchronized(recentlyBrowsedArtistFolderIds) {
+        val recentlyBrowsedArtists = synchronized(recentlyBrowsedArtistFolderIds) {
             recentlyBrowsedArtistFolderIds.toList()
         }
+        val recentlyBrowsedAlbums = synchronized(recentlyBrowsedAlbumFolderIds) {
+            recentlyBrowsedAlbumFolderIds.toList()
+        }
 
-        MediaLibraryRefreshTargets.parentIds(recentlyBrowsed).forEach { parentId ->
+        MediaLibraryRefreshTargets.parentIds(recentlyBrowsedArtists, recentlyBrowsedAlbums).forEach { parentId ->
             session.getSubscribedControllers(parentId).forEach { browser ->
                 // MAX_VALUE means the item count is unknown; the browser should fetch again.
                 session.notifyChildrenChanged(browser, parentId, Int.MAX_VALUE, null)
@@ -355,6 +393,21 @@ class ElantraMediaService : MediaLibraryService() {
             )
             .build()
 
+    private fun albumFolderItem(albumStoreId: Long, album: String, artist: String): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(MediaLibraryBrowseIds.albumId(albumStoreId))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(album)
+                    .setAlbumTitle(album)
+                    .setArtist(artist)
+                    .setSubtitle(artist)
+                    .setIsBrowsable(true)
+                    .setIsPlayable(false)
+                    .build()
+            )
+            .build()
+
     private fun artistFolders(tracks: List<MediaItem>): List<MediaItem> {
         return tracks
             .map(::trackArtist)
@@ -369,6 +422,27 @@ class ElantraMediaService : MediaLibraryService() {
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: UNKNOWN_ARTIST
+
+    private fun trackAlbum(item: MediaItem): String =
+        item.mediaMetadata.albumTitle
+            ?.toString()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: UNKNOWN_ALBUM
+
+    private fun trackAlbumStoreId(item: MediaItem): Long =
+        item.mediaMetadata.extras?.getLong(EXTRA_ALBUM_STORE_ID) ?: 0L
+
+    private fun albumFolders(tracks: List<MediaItem>): List<MediaItem> =
+        tracks
+            .distinctBy(::trackAlbumStoreId)
+            .sortedWith(
+                compareBy<MediaItem, String>(String.CASE_INSENSITIVE_ORDER) { trackAlbum(it) }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { trackArtist(it) }
+            )
+            .map {
+                albumFolderItem(trackAlbumStoreId(it), trackAlbum(it), trackArtist(it))
+            }
 
     private fun hasAudioPermission(): Boolean {
         val permission = if (Build.VERSION.SDK_INT >= 33) {
@@ -388,6 +462,8 @@ class ElantraMediaService : MediaLibraryService() {
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,
                 MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.ALBUM,
+                MediaStore.Audio.Media.ALBUM_ID,
                 MediaStore.Audio.Media.MIME_TYPE
             )
             val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -403,18 +479,24 @@ class ElantraMediaService : MediaLibraryService() {
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val albumColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val albumIdColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                 val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
                     val title = cursor.getString(titleColumn) ?: "Без названия"
-                    val artist = cursor.getString(artistColumn) ?: UNKNOWN_ARTIST
+                    val artist = cursor.getString(artistColumn)?.takeIf { it.isNotBlank() } ?: UNKNOWN_ARTIST
+                    val album = cursor.getString(albumColumn)?.takeIf { it.isNotBlank() } ?: UNKNOWN_ALBUM
+                    val albumId = cursor.getLong(albumIdColumn).coerceAtLeast(0L)
                     val mimeType = cursor.getString(mimeColumn)
                     val uri: Uri = ContentUris.withAppendedId(collection, id)
 
                     val metadata = MediaMetadata.Builder()
                         .setTitle(title)
                         .setArtist(artist)
+                        .setAlbumTitle(album)
+                        .setExtras(Bundle().apply { putLong(EXTRA_ALBUM_STORE_ID, albumId) })
                         .setIsBrowsable(false)
                         .setIsPlayable(true)
                         .build()
@@ -445,7 +527,10 @@ class ElantraMediaService : MediaLibraryService() {
             "com.elantradiagnostic.pro.ACTION_AUDIO_LIBRARY_PERMISSION_CHANGED"
         private const val MEDIA_LIBRARY_REFRESH_DEBOUNCE_MS = 600L
         private const val MAX_REMEMBERED_ARTIST_FOLDERS = 64
+        private const val MAX_REMEMBERED_ALBUM_FOLDERS = 64
+        private const val EXTRA_ALBUM_STORE_ID = "com.elantradiagnostic.pro.EXTRA_ALBUM_STORE_ID"
         private const val TAG = "ElantraMediaService"
         private const val UNKNOWN_ARTIST = "Неизвестный исполнитель"
+        private const val UNKNOWN_ALBUM = "Без альбома"
     }
 }
