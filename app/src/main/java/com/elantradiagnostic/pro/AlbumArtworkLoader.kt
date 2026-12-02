@@ -67,6 +67,10 @@ internal class AlbumArtworkLoader(
         return artworkData
     }
 
+    fun clear() {
+        cache.clear()
+    }
+
     companion object {
         const val ARTWORK_SIZE_PX = 256
         const val MAX_ARTWORK_BYTES = 256 * 1024
