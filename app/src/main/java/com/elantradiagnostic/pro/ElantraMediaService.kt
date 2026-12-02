@@ -46,6 +46,8 @@ class ElantraMediaService : MediaLibraryService() {
     private var permissionReceiverRegistered = false
 
     private val refreshMediaLibraryRunnable = Runnable {
+        // A MediaStore update may replace embedded album art without changing the album ID.
+        albumArtworkLoader?.clear()
         notifySubscribedBrowsersOfLibraryChanges()
     }
 
