@@ -25,6 +25,7 @@ import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import java.util.LinkedHashSet
 import java.util.Locale
 
@@ -46,9 +47,13 @@ class ElantraMediaService : MediaLibraryService() {
     private var permissionReceiverRegistered = false
 
     private val refreshMediaLibraryRunnable = Runnable {
-        // A MediaStore update may replace embedded album art without changing the album ID.
-        albumArtworkLoader?.clear()
-        notifySubscribedBrowsersOfLibraryChanges()
+        // Keep the artwork cache worker-confined; clear it before notifying subscribed browsers.
+        submitLibraryTask(fallback = { Unit }) {
+            albumArtworkLoader?.clear()
+        }.addListener(
+            { mediaLibraryHandler.post { notifySubscribedBrowsersOfLibraryChanges() } },
+            MoreExecutors.directExecutor()
+        )
     }
 
     private val audioPermissionChangedReceiver = object : BroadcastReceiver() {
