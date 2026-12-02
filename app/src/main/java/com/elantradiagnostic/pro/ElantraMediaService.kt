@@ -25,6 +25,7 @@ import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import java.util.LinkedHashSet
 import java.util.Locale
 
@@ -38,6 +39,7 @@ class ElantraMediaService : MediaLibraryService() {
 
     private var librarySession: MediaLibrarySession? = null
     private var mediaLibraryTaskRunner: MediaLibraryTaskRunner? = null
+    private var albumArtworkLoader: AlbumArtworkLoader? = null
     private val mediaLibraryHandler = Handler(Looper.getMainLooper())
     private val recentlyBrowsedArtistFolderIds = LinkedHashSet<String>()
     private val recentlyBrowsedAlbumFolderIds = LinkedHashSet<String>()
@@ -45,7 +47,13 @@ class ElantraMediaService : MediaLibraryService() {
     private var permissionReceiverRegistered = false
 
     private val refreshMediaLibraryRunnable = Runnable {
-        notifySubscribedBrowsersOfLibraryChanges()
+        // Keep the artwork cache worker-confined; clear it before notifying subscribed browsers.
+        submitLibraryTask(fallback = { Unit }) {
+            albumArtworkLoader?.clear()
+        }.addListener(
+            { mediaLibraryHandler.post { notifySubscribedBrowsersOfLibraryChanges() } },
+            MoreExecutors.directExecutor()
+        )
     }
 
     private val audioPermissionChangedReceiver = object : BroadcastReceiver() {
@@ -67,7 +75,7 @@ class ElantraMediaService : MediaLibraryService() {
                     mediaItems.map { it.mediaId },
                     availableItems.keys
                 )
-                resolvedIds.mapNotNull(availableItems::get)
+                resolvedIds.mapNotNull(availableItems::get).map(::withAlbumArtwork)
             }
         }
 
@@ -141,7 +149,16 @@ class ElantraMediaService : MediaLibraryService() {
                 val end = (start.toLong() + safePageSize)
                     .coerceAtMost(children.size.toLong())
                     .toInt()
-                val pageItems = ImmutableList.copyOf(children.subList(start, end))
+                val visibleItems = children.subList(start, end).map { child ->
+                    if (parentId == MediaLibraryBrowseIds.ALBUMS ||
+                        MediaLibraryBrowseIds.albumStoreId(parentId) != null
+                    ) {
+                        withAlbumArtwork(child)
+                    } else {
+                        child
+                    }
+                }
+                val pageItems = ImmutableList.copyOf(visibleItems)
                 LibraryResult.ofItemList(pageItems, params)
             }
         }
@@ -196,7 +213,7 @@ class ElantraMediaService : MediaLibraryService() {
                 }
 
                 if (item != null) {
-                    LibraryResult.ofItem(item, null)
+                    LibraryResult.ofItem(withAlbumArtwork(item), null)
                 } else {
                     LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
                 }
@@ -207,6 +224,7 @@ class ElantraMediaService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         mediaLibraryTaskRunner = MediaLibraryTaskRunner()
+        albumArtworkLoader = AlbumArtworkLoader(contentResolver)
         val player = ExoPlayer.Builder(this).build()
         librarySession = MediaLibrarySession.Builder(this, player, libraryCallback).build()
         registerMediaStoreObserver()
@@ -351,6 +369,18 @@ class ElantraMediaService : MediaLibraryService() {
         } else {
             Futures.immediateFuture(fallback())
         }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun withAlbumArtwork(item: MediaItem): MediaItem {
+        val albumStoreId = MediaLibraryBrowseIds.albumStoreId(item.mediaId)
+            ?: trackAlbumStoreId(item)
+        val artworkData = albumArtworkLoader?.load(albumStoreId) ?: return item
+        val metadata = MediaMetadata.Builder()
+            .populate(item.mediaMetadata)
+            .setArtworkData(artworkData, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            .build()
+        return item.buildUpon().setMediaMetadata(metadata).build()
     }
 
     private fun rootItem(): MediaItem =
