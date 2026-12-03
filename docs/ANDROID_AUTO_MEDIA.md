@@ -20,6 +20,9 @@ Artist folder IDs are URL-encoded and stable for the artist name, including name
 
 The service requires the user to grant Android's audio-library permission. If permission is revoked or a file is removed, the library may be empty or a previously browsed item may no longer play.
 
+
+Version 1.23 aligns child retrieval with the Android for Cars media-browser contract: Android Auto and AAOS do not support pagination, so `onGetChildren` returns the complete child list and ignores the callback's `page` and `pageSize` arguments. Do not split a category across pages; keep each browsable level appropriately concise for in-car use.
+
 ## YouTube Music
 
 Elantra Diagnostic Pro does not extract, proxy, or stream YouTube content. Use the official YouTube Music app and its own Android Auto integration for that service. This project only exposes music files stored on the phone.
