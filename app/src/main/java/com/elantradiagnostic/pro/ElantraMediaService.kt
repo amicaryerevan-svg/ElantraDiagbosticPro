@@ -140,16 +140,9 @@ class ElantraMediaService : MediaLibraryService() {
                     }
                 }
 
-                // Media3 supplies pageSize > 0. Keep defensive bounds for unusual legacy clients.
-                val safePage = page.coerceAtLeast(0).toLong()
-                val safePageSize = pageSize.coerceAtLeast(1).toLong()
-                val start = (safePage * safePageSize)
-                    .coerceAtMost(children.size.toLong())
-                    .toInt()
-                val end = (start.toLong() + safePageSize)
-                    .coerceAtMost(children.size.toLong())
-                    .toInt()
-                val visibleItems = children.subList(start, end).map { child ->
+                // Android Auto and AAOS media browsers do not support pagination.
+                // Return the complete child list for every request; page/pageSize are ignored.
+                val visibleItems = children.map { child ->
                     if (parentId == MediaLibraryBrowseIds.ALBUMS ||
                         MediaLibraryBrowseIds.albumStoreId(parentId) != null
                     ) {
@@ -158,8 +151,7 @@ class ElantraMediaService : MediaLibraryService() {
                         child
                     }
                 }
-                val pageItems = ImmutableList.copyOf(visibleItems)
-                LibraryResult.ofItemList(pageItems, params)
+                LibraryResult.ofItemList(ImmutableList.copyOf(visibleItems), params)
             }
         }
 
