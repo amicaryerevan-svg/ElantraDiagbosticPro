@@ -33,9 +33,14 @@ internal object LocalMediaSearch {
         }.maxByOrNull { it.first }?.second
     }
 
+    /**
+     * Use canonical Unicode composition and case folding only.
+     * Removing all combining marks corrupts scripts such as Armenian, where
+     * combining characters can be semantically meaningful.
+     */
     private fun normalize(value: String): String =
-        Normalizer.normalize(value, Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
+        Normalizer.normalize(value, Normalizer.Form.NFC)
             .lowercase(Locale.ROOT)
             .trim()
+            .replace(Regex("\\s+"), " ")
 }
