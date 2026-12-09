@@ -26,6 +26,10 @@ class LocalMediaSearchTest {
         assertEquals("Արև", LocalMediaSearch.bestMatch(tracks, "ԱՐԵՎ")?.mediaId)
     }
 
+    @Test fun matchesArmenianUppercaseLigatureSpelling() {
+        assertEquals("Արև", LocalMediaSearch.bestMatch(tracks, "ԱՐԵՎ")?.mediaId)
+    }
+
     @Test fun matchesTokensAcrossMetadataFields() {
         assertEquals("Night Drive", LocalMediaSearch.bestMatch(tracks, "aram road")?.mediaId)
     }
