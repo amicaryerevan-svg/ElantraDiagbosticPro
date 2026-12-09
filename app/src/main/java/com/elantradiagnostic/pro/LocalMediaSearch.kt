@@ -34,12 +34,12 @@ internal object LocalMediaSearch {
     }
 
     /**
-     * Use canonical Unicode composition and case folding only.
-     * Removing all combining marks corrupts scripts such as Armenian, where
-     * combining characters can be semantically meaningful.
+     * NFKC also expands compatibility letter forms such as Armenian և,
+     * allowing uppercase multi-letter spellings (ԵՎ) to match metadata.
+     * Combining marks are retained; stripping them would corrupt some scripts.
      */
     private fun normalize(value: String): String =
-        Normalizer.normalize(value, Normalizer.Form.NFC)
+        Normalizer.normalize(value, Normalizer.Form.NFKC)
             .lowercase(Locale.ROOT)
             .trim()
             .replace(Regex("\\s+"), " ")
