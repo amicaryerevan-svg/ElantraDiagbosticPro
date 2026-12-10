@@ -8,11 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Obd2ResponseParserTest {
-
     @Test
     fun parsesCompactPidBitmapAndHighlightsUsefulPids() {
         val supported = requireNotNull(Obd2ResponseParser.supportedPids("4100BE3EA813"))
-
         assertTrue(5 in supported)
         assertTrue(12 in supported)
         assertFalse(2 in supported)
@@ -21,8 +19,7 @@ class Obd2ResponseParserTest {
 
     @Test
     fun parsesSpacedElmResponseAndEmptyBitmap() {
-        val supported = Obd2ResponseParser.supportedPids("\r\n41 00 00 00 00 00\r\n>")
-
+        val supported = Obd2ResponseParser.supportedPids("\\r\\n41 00 00 00 00 00\\r\\n>")
         assertNotNull(supported)
         assertTrue(supported!!.isEmpty())
     }
@@ -36,5 +33,22 @@ class Obd2ResponseParserTest {
     @Test
     fun recognizesAllThirtyTwoPidsWhenEveryBitIsSet() {
         assertEquals((1..32).toSet(), Obd2ResponseParser.supportedPids("4100FFFFFFFF"))
+    }
+
+    @Test
+    fun decodesSecondPidRangeUsingActualPidNumbers() {
+        assertEquals(setOf(0x21, 0x40), Obd2ResponseParser.supportedPids("41 20 80 00 00 01", 0x20))
+    }
+
+    @Test
+    fun requestsNextRangeOnlyWhenContinuationBitIsSet() {
+        assertEquals("0120", Obd2ResponseParser.nextRangeCommand("410000000001"))
+        assertNull(Obd2ResponseParser.nextRangeCommand("410000000000"))
+        assertNull(Obd2ResponseParser.nextRangeCommand("NO DATA"))
+    }
+
+    @Test
+    fun rejectsBitmapForDifferentRequestedRange() {
+        assertNull(Obd2ResponseParser.supportedPids("41 00 FF FF FF FF", 0x20))
     }
 }
