@@ -19,7 +19,7 @@ class Obd2ResponseParserTest {
 
     @Test
     fun parsesSpacedElmResponseAndEmptyBitmap() {
-        val supported = Obd2ResponseParser.supportedPids("\\r\\n41 00 00 00 00 00\\r\\n>")
+        val supported = Obd2ResponseParser.supportedPids("\r\n41 00 00 00 00 00\r\n>")
         assertNotNull(supported)
         assertTrue(supported!!.isEmpty())
     }
