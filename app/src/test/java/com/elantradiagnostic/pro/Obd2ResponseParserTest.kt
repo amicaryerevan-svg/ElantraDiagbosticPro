@@ -19,7 +19,7 @@ class Obd2ResponseParserTest {
 
     @Test
     fun parsesSpacedElmResponseAndEmptyBitmap() {
-        val supported = Obd2ResponseParser.supportedPids("\r\n41 00 00 00 00 00\r\n>")
+        val supported = Obd2ResponseParser.supportedPids("\\r\\n41 00 00 00 00 00\\r\\n>")
         assertNotNull(supported)
         assertTrue(supported!!.isEmpty())
     }
@@ -45,6 +45,18 @@ class Obd2ResponseParserTest {
         assertEquals("0120", Obd2ResponseParser.nextRangeCommand("410000000001"))
         assertNull(Obd2ResponseParser.nextRangeCommand("410000000000"))
         assertNull(Obd2ResponseParser.nextRangeCommand("NO DATA"))
+    }
+
+    @Test
+    fun doesNotRequestRangeBeyondStandardPidLimit() {
+        assertNull(Obd2ResponseParser.nextRangeCommand("41 E0 00 00 00 01", 0xE0))
+    }
+
+    @Test
+    fun descriptionDoesNotAssumeTheFirstPidRange() {
+        val description = Obd2ResponseParser.describeSupportedPids(setOf(0x21, 0x35))
+        assertTrue(description.startsWith("Поддерживаемые стандартные PID: 21, 35"))
+        assertFalse(description.contains("PID 01–20"))
     }
 
     @Test
