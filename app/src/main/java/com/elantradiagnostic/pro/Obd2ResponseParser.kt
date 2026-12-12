@@ -2,7 +2,7 @@ package com.elantradiagnostic.pro
 
 /**
  * Decodes SAE J1979 Mode 01 supported-PID bitmaps.
- * The least-significant bit of the fourth byte is a continuation flag, not a PID.
+ * The final bitmap bit represents the boundary PID and signals whether another range follows.
  */
 internal object Obd2ResponseParser {
     private val bitmapPattern = Regex("(?i)(?<![0-9A-F])41\\s*([0-9A-F]{2})\\s*((?:[0-9A-F]{2}\\s*){4})(?![0-9A-F])")
@@ -14,15 +14,15 @@ internal object Obd2ResponseParser {
         val bitmap = match.groupValues[2].filterNot(Char::isWhitespace)
         val bytes = IntArray(4) { index -> bitmap.substring(index * 2, index * 2 + 2).toInt(16) }
 
-        // Bits 1..31 announce actual PIDs. Bit 32 only announces another range.
-        return (1..31).filter { index ->
+        // The bitmap maps all 32 positions to base+1..base+32.
+        return (1..32).filter { index ->
             val byteIndex = (index - 1) / 8
             val bitIndex = 7 - ((index - 1) % 8)
             (bytes[byteIndex] and (1 shl bitIndex)) != 0
         }.mapTo(linkedSetOf()) { requestedBasePid + it }
     }
 
-    /** Returns the next support query only when the separate continuation flag is set. */
+    /** The final bit also signals that the next 0x20 PID range is available. */
     fun nextRangeCommand(response: String, requestedBasePid: Int = 0): String? {
         require(isValidBase(requestedBasePid)) { "Invalid PID support range base" }
         val match = bitmapPattern.find(response) ?: return null
