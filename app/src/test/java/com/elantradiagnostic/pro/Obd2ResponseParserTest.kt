@@ -31,20 +31,15 @@ class Obd2ResponseParserTest {
     }
 
     @Test
-    fun continuationFlagIsNotReportedAsSupportedPid() {
-        assertTrue(Obd2ResponseParser.supportedPids("410000000001")!!.isEmpty())
-        assertEquals(setOf(0x21), Obd2ResponseParser.supportedPids("41 20 80 00 00 01", 0x20))
-    }
-
-    @Test
-    fun decodesActualPidsAndContinuationSeparately() {
-        assertEquals(setOf(0x21), Obd2ResponseParser.supportedPids("41 20 80 00 00 01", 0x20))
+    fun parsesBoundaryPidAndContinuationFromSameFinalBit() {
+        assertEquals(setOf(0x20), Obd2ResponseParser.supportedPids("410000000001"))
+        assertEquals("0120", Obd2ResponseParser.nextRangeCommand("410000000001"))
+        assertEquals(setOf(0x21, 0x40), Obd2ResponseParser.supportedPids("41 20 80 00 00 01", 0x20))
         assertEquals("0140", Obd2ResponseParser.nextRangeCommand("41 20 80 00 00 01", 0x20))
     }
 
     @Test
     fun requestsNextRangeOnlyWhenContinuationBitIsSet() {
-        assertEquals("0120", Obd2ResponseParser.nextRangeCommand("410000000001"))
         assertNull(Obd2ResponseParser.nextRangeCommand("410000000000"))
         assertNull(Obd2ResponseParser.nextRangeCommand("NO DATA"))
     }
