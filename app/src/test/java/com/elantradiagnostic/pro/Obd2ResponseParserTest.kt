@@ -19,7 +19,7 @@ class Obd2ResponseParserTest {
 
     @Test
     fun parsesSpacedElmResponseAndEmptyBitmap() {
-        val supported = Obd2ResponseParser.supportedPids("\r\n41 00 00 00 00 00\r\n>")
+        val supported = Obd2ResponseParser.supportedPids("\\r\\n41 00 00 00 00 00\\r\\n>")
         assertNotNull(supported)
         assertTrue(supported!!.isEmpty())
     }
@@ -31,13 +31,15 @@ class Obd2ResponseParserTest {
     }
 
     @Test
-    fun recognizesAllThirtyTwoPidsWhenEveryBitIsSet() {
-        assertEquals((1..32).toSet(), Obd2ResponseParser.supportedPids("4100FFFFFFFF"))
+    fun continuationFlagIsNotReportedAsSupportedPid() {
+        assertTrue(Obd2ResponseParser.supportedPids("410000000001")!!.isEmpty())
+        assertEquals(setOf(0x21), Obd2ResponseParser.supportedPids("41 20 80 00 00 01", 0x20))
     }
 
     @Test
-    fun decodesSecondPidRangeUsingActualPidNumbers() {
-        assertEquals(setOf(0x21, 0x40), Obd2ResponseParser.supportedPids("41 20 80 00 00 01", 0x20))
+    fun decodesActualPidsAndContinuationSeparately() {
+        assertEquals(setOf(0x21), Obd2ResponseParser.supportedPids("41 20 80 00 00 01", 0x20))
+        assertEquals("0140", Obd2ResponseParser.nextRangeCommand("41 20 80 00 00 01", 0x20))
     }
 
     @Test
