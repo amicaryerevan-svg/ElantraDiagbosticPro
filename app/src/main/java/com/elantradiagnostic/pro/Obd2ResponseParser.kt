@@ -39,8 +39,8 @@ internal object Obd2ResponseParser {
             supportedPids.sorted().joinToString(", ") { it.toString(16).uppercase().padStart(2, '0') }
         val rpm = if (12 in supportedPids) "поддерживается" else "не заявлен"
         val coolant = if (5 in supportedPids) "поддерживается" else "не заявлен"
-        return "Поддерживаемые стандартные PID: $pidList\\n" +
-            "Обороты двигателя (010C): $rpm\\n" +
+        return "Поддерживаемые стандартные PID: $pidList\n" +
+            "Обороты двигателя (010C): $rpm\n" +
             "Температура охлаждающей жидкости (0105): $coolant"
     }
 
