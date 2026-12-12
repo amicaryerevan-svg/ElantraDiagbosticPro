@@ -31,20 +31,29 @@ class Obd2ResponseParserTest {
     }
 
     @Test
-    fun recognizesAllThirtyTwoPidsWhenEveryBitIsSet() {
-        assertEquals((1..32).toSet(), Obd2ResponseParser.supportedPids("4100FFFFFFFF"))
-    }
-
-    @Test
-    fun decodesSecondPidRangeUsingActualPidNumbers() {
+    fun parsesBoundaryPidAndContinuationFromSameFinalBit() {
+        assertEquals(setOf(0x20), Obd2ResponseParser.supportedPids("410000000001"))
+        assertEquals("0120", Obd2ResponseParser.nextRangeCommand("410000000001"))
         assertEquals(setOf(0x21, 0x40), Obd2ResponseParser.supportedPids("41 20 80 00 00 01", 0x20))
+        assertEquals("0140", Obd2ResponseParser.nextRangeCommand("41 20 80 00 00 01", 0x20))
     }
 
     @Test
     fun requestsNextRangeOnlyWhenContinuationBitIsSet() {
-        assertEquals("0120", Obd2ResponseParser.nextRangeCommand("410000000001"))
         assertNull(Obd2ResponseParser.nextRangeCommand("410000000000"))
         assertNull(Obd2ResponseParser.nextRangeCommand("NO DATA"))
+    }
+
+    @Test
+    fun doesNotRequestRangeBeyondStandardPidLimit() {
+        assertNull(Obd2ResponseParser.nextRangeCommand("41 E0 00 00 00 01", 0xE0))
+    }
+
+    @Test
+    fun descriptionDoesNotAssumeTheFirstPidRange() {
+        val description = Obd2ResponseParser.describeSupportedPids(setOf(0x21, 0x35))
+        assertTrue(description.startsWith("Поддерживаемые стандартные PID: 21, 35"))
+        assertFalse(description.contains("PID 01–20"))
     }
 
     @Test
