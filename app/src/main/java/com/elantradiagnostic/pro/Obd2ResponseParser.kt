@@ -28,11 +28,16 @@ internal object Obd2ResponseParser {
             bitmap.substring(index * 2, index * 2 + 2).toInt(16)
         }
 
-        return (1..32).filterTo(linkedSetOf()) { offset ->
-            val byteIndex = (offset - 1) / 8
-            val bitIndex = 7 - ((offset - 1) % 8)
-            (bytes[byteIndex] and (1 shl bitIndex)) != 0
-        }.mapTo(linkedSetOf()) { rangeStartPid + it }
+        return (1..32).map { offset -> rangeStartPid + offset }
+            .filter { pid ->
+                // PID 100 is outside the standardized 8-bit PID space; the
+                // final bit of the E0 bitmap is reserved and must not be exposed.
+                if (pid > 0xFF) return@filter false
+                val offset = pid - rangeStartPid
+                val byteIndex = (offset - 1) / 8
+                val bitIndex = 7 - ((offset - 1) % 8)
+                (bytes[byteIndex] and (1 shl bitIndex)) != 0
+            }.toSet()
     }
 
     /**
