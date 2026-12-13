@@ -1,31 +1,50 @@
 package com.elantradiagnostic.pro
 
 /**
- * Decodes the standard OBD-II Mode 01 PID 00 support bitmap.
+ * Decodes Mode 01 supported-PID bitmaps (four data bytes).
  *
- * The response payload is 41 00 followed by four bytes. Each set bit announces
- * support for one PID in the range 01..20 (hex), in network bit order.
+ * [rangeStartPid] is the queried base PID: 00, 20, 40 ... E0 (hex).
+ * The bitmap advertises the following 32 PIDs, most-significant bit first.
  */
 internal object Obd2ResponseParser {
 
-    private val pidBitmapPattern = Regex("4100([0-9A-F]{8})")
+    private fun validateRangeStart(rangeStartPid: Int) {
+        require(rangeStartPid in 0x00..0xE0 && rangeStartPid % 0x20 == 0) {
+            "Mode 01 support range must start at 00, 20, 40 ... E0"
+        }
+    }
 
     /**
-     * Returns supported decimal PID numbers (1..32), or null if no valid 41 00
-     * response with a complete four-byte bitmap is present.
+     * Returns absolute hexadecimal PID numbers as integers (for example 0x0C),
+     * or null when a complete, matching 41xx response is not present.
      */
-    fun supportedPids(response: String): Set<Int>? {
+    fun supportedPids(response: String, rangeStartPid: Int = 0x00): Set<Int>? {
+        validateRangeStart(rangeStartPid)
+        val header = "41%02X".format(rangeStartPid)
         val compact = response.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }
-        val bitmap = pidBitmapPattern.find(compact)?.groupValues?.get(1) ?: return null
+        val bitmap = Regex(header + "([0-9A-F]{8})").find(compact)
+            ?.groupValues?.get(1) ?: return null
         val bytes = IntArray(4) { index ->
             bitmap.substring(index * 2, index * 2 + 2).toInt(16)
         }
 
-        return (1..32).filterTo(linkedSetOf()) { pid ->
-            val byteIndex = (pid - 1) / 8
-            val bitIndex = 7 - ((pid - 1) % 8)
+        return (1..32).filterTo(linkedSetOf()) { offset ->
+            val byteIndex = (offset - 1) / 8
+            val bitIndex = 7 - ((offset - 1) % 8)
             (bytes[byteIndex] and (1 shl bitIndex)) != 0
-        }
+        }.mapTo(linkedSetOf()) { rangeStartPid + it }
+    }
+
+    /**
+     * Returns the next support-bitmap request base (00 -> 20 -> 40 ...),
+     * but only when the current bitmap's continuation bit is set.
+     */
+    fun nextRangeStart(response: String, rangeStartPid: Int = 0x00): Int? {
+        validateRangeStart(rangeStartPid)
+        if (rangeStartPid == 0xE0) return null
+        val supported = supportedPids(response, rangeStartPid) ?: return null
+        val continuationPid = rangeStartPid + 0x20
+        return continuationPid.takeIf { it in supported }
     }
 
     fun describeSupportedPids(supportedPids: Set<Int>): String {
@@ -36,10 +55,10 @@ internal object Obd2ResponseParser {
                 it.toString(16).uppercase().padStart(2, '0')
             }
         }
-        val rpm = if (12 in supportedPids) "поддерживается" else "не заявлен"
-        val coolant = if (5 in supportedPids) "поддерживается" else "не заявлен"
+        val rpm = if (0x0C in supportedPids) "поддерживается" else "не заявлен"
+        val coolant = if (0x05 in supportedPids) "поддерживается" else "не заявлен"
 
-        return "Поддерживаемые PID 01–20: $pidList\n" +
+        return "Поддерживаемые PID: $pidList\n" +
             "Обороты двигателя (010C): $rpm\n" +
             "Температура охлаждающей жидкости (0105): $coolant"
     }
