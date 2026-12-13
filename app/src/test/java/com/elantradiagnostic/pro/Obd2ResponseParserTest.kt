@@ -56,6 +56,11 @@ class Obd2ResponseParserTest {
     }
 
     @Test
+    fun finalRangeDoesNotExposeReservedPid100() {
+        assertEquals((0xE1..0xFF).toSet(), Obd2ResponseParser.supportedPids("41 E0 FF FF FF FF", 0xE0))
+    }
+
+    @Test
     fun rejectsMismatchedRangeHeaderAndInvalidBase() {
         assertNull(Obd2ResponseParser.supportedPids("41 00 FF FF FF FF", 0x20))
         try {
