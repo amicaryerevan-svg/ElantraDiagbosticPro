@@ -3,29 +3,34 @@ package com.elantradiagnostic.pro
 /**
  * Decodes the standard OBD-II Mode 01 PID 00 support bitmap.
  *
- * The response payload is 41 00 followed by four bytes. Each set bit announces
- * support for one PID in the range 01..20 (hex), in network bit order.
+ * A valid response contains 41 00 and four bitmap bytes on the same ELM327
+ * response line. Keeping line boundaries prevents unrelated lines from being
+ * concatenated into a false-positive bitmap.
  */
 internal object Obd2ResponseParser {
 
     private val pidBitmapPattern = Regex("4100([0-9A-F]{8})")
 
     /**
-     * Returns supported decimal PID numbers (1..32), or null if no valid 41 00
-     * response with a complete four-byte bitmap is present.
+     * Returns supported decimal PID numbers (1..32), or null if no complete
+     * 41 00 response with a four-byte bitmap is present on one response line.
      */
     fun supportedPids(response: String): Set<Int>? {
-        val compact = response.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }
-        val bitmap = pidBitmapPattern.find(compact)?.groupValues?.get(1) ?: return null
-        val bytes = IntArray(4) { index ->
-            bitmap.substring(index * 2, index * 2 + 2).toInt(16)
-        }
+        for (line in response.uppercase().lineSequence()) {
+            val compactLine = line.filterNot(Char::isWhitespace)
+            val bitmap = pidBitmapPattern.find(compactLine)?.groupValues?.get(1)
+                ?: continue
+            val bytes = IntArray(4) { index ->
+                bitmap.substring(index * 2, index * 2 + 2).toInt(16)
+            }
 
-        return (1..32).filterTo(linkedSetOf()) { pid ->
-            val byteIndex = (pid - 1) / 8
-            val bitIndex = 7 - ((pid - 1) % 8)
-            (bytes[byteIndex] and (1 shl bitIndex)) != 0
+            return (1..32).filterTo(linkedSetOf()) { pid ->
+                val byteIndex = (pid - 1) / 8
+                val bitIndex = 7 - ((pid - 1) % 8)
+                (bytes[byteIndex] and (1 shl bitIndex)) != 0
+            }
         }
+        return null
     }
 
     fun describeSupportedPids(supportedPids: Set<Int>): String {
