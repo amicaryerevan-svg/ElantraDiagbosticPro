@@ -3,23 +3,23 @@ package com.elantradiagnostic.pro
 /**
  * Decodes the standard OBD-II Mode 01 PID 00 support bitmap.
  *
- * The response payload is 41 00 followed by four bytes. Bits announce PIDs
- * 01..20 (hex); the final bit (PID 20) is a continuation flag, not a data PID.
+ * The 41 00 header and all four bitmap bytes must occur on one ELM327 line.
+ * PID 20 (hex) is a continuation flag, not a data PID.
  */
 internal object Obd2ResponseParser {
 
     private val pidBitmapPattern = Regex("4100([0-9A-F]{8})")
 
     private fun bitmap(response: String): String? {
-        val compact = response.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }
-        return pidBitmapPattern.find(compact)?.groupValues?.get(1)
+        for (line in response.uppercase().lineSequence()) {
+            val compactLine = line.filterNot(Char::isWhitespace)
+            val match = pidBitmapPattern.find(compactLine)
+            if (match != null) return match.groupValues[1]
+        }
+        return null
     }
 
-    /**
-     * Returns supported data PID numbers (1..31 decimal), or null if no valid
-     * 41 00 response with a complete four-byte bitmap is present.
-     * PID 20 (decimal 32) is deliberately excluded: it signals another bitmap.
-     */
+    /** Returns supported data PID numbers (1..31 decimal), or null for an invalid response. */
     fun supportedPids(response: String): Set<Int>? {
         val bits = bitmap(response) ?: return null
         val bytes = IntArray(4) { index ->
@@ -33,10 +33,7 @@ internal object Obd2ResponseParser {
         }
     }
 
-    /**
-     * Returns true when the ECU advertises the next support bitmap, false when
-     * this range is terminal, or null when the response is not a valid bitmap.
-     */
+    /** True when the next support bitmap is advertised, false when terminal, null on invalid data. */
     fun hasNextSupportRange(response: String): Boolean? {
         val bits = bitmap(response) ?: return null
         val lastByte = bits.substring(6, 8).toInt(16)
