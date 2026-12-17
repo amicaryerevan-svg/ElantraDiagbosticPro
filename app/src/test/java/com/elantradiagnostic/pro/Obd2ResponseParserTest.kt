@@ -48,4 +48,19 @@ class Obd2ResponseParserTest {
         assertNull(Obd2ResponseParser.hasNextSupportRange("NO DATA"))
         assertNull(Obd2ResponseParser.hasNextSupportRange("41 00 00 00 01"))
     }
+
+    @Test
+    fun doesNotJoinPartialBitmapBytesAcrossResponseLines() {
+        val response = "41 00 BE 3E\r\nA8 13\r\n>"
+        assertNull(Obd2ResponseParser.supportedPids(response))
+        assertNull(Obd2ResponseParser.hasNextSupportRange(response))
+    }
+
+    @Test
+    fun ignoresUnrelatedLinesAndParsesCompleteResponseLine() {
+        val response = "SEARCHING...\r\nNO DATA\r\n41 00 BE 3E A8 13\r\n>"
+        val supported = requireNotNull(Obd2ResponseParser.supportedPids(response))
+        assertTrue(5 in supported)
+        assertTrue(12 in supported)
+    }
 }
