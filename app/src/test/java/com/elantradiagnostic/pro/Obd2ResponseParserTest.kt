@@ -34,7 +34,18 @@ class Obd2ResponseParserTest {
     }
 
     @Test
-    fun recognizesAllThirtyTwoPidsWhenEveryBitIsSet() {
-        assertEquals((1..32).toSet(), Obd2ResponseParser.supportedPids("4100FFFFFFFF"))
+    fun continuationBitIsNotReportedAsADataPid() {
+        val supported = requireNotNull(Obd2ResponseParser.supportedPids("4100FFFFFFFF"))
+
+        assertEquals((1..31).toSet(), supported)
+        assertFalse(32 in supported)
+    }
+
+    @Test
+    fun detectsContinuationFlagWithoutExposingItAsSensor() {
+        assertEquals(true, Obd2ResponseParser.hasNextSupportRange("41 00 00 00 00 01"))
+        assertEquals(false, Obd2ResponseParser.hasNextSupportRange("410000000000"))
+        assertNull(Obd2ResponseParser.hasNextSupportRange("NO DATA"))
+        assertNull(Obd2ResponseParser.hasNextSupportRange("41 00 00 00 01"))
     }
 }
