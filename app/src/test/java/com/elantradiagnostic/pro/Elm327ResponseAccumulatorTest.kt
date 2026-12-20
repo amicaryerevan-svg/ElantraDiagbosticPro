@@ -49,4 +49,38 @@ class Elm327ResponseAccumulatorTest {
         assertTrue(accumulator.append(bytes, bytes.size))
         assertEquals("43 01 33", accumulator.content())
     }
+
+    @Test
+    fun acceptsResponseAtMaximumAllowedSize() {
+        val accumulator = Elm327ResponseAccumulator()
+        val bytes = ByteArray(8_192) { 'A'.code.toByte() }
+
+        assertFalse(accumulator.append(bytes, bytes.size))
+        assertEquals(8_192, accumulator.content().length)
+    }
+
+    @Test
+    fun rejectsResponseLargerThanMaximumAllowedSize() {
+        val accumulator = Elm327ResponseAccumulator()
+        val bytes = ByteArray(8_193) { 'A'.code.toByte() }
+
+        try {
+            accumulator.append(bytes, bytes.size)
+            throw AssertionError("Expected oversized ELM327 response to be rejected")
+        } catch (_: IllegalStateException) {
+            // Expected: unbounded adapter output must not grow the response buffer.
+        }
+    }
+
+    @Test
+    fun rejectsByteCountOutsideInputBuffer() {
+        val accumulator = Elm327ResponseAccumulator()
+
+        try {
+            accumulator.append(byteArrayOf(0x41), 2)
+            throw AssertionError("Expected invalid byte count to be rejected")
+        } catch (_: IllegalArgumentException) {
+            // Expected: callers must not read beyond the supplied byte array.
+        }
+    }
 }
