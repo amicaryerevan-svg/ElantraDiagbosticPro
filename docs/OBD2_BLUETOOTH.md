@@ -26,7 +26,7 @@ After opening the standard Bluetooth Classic SPP connection, the app sends the E
 - `ATSP0` — request automatic OBD protocol selection
 - `0100` — read the standard PID 00 supported-PID bitmap from the ECU
 
-A response containing `41 00` (or the compact equivalent `4100`) indicates that the ECU answered the supported-PID query. The app decodes the four-byte PID support bitmap and lists which standard PIDs 01–20 the ECU reports as supported. It highlights PID 05 (coolant temperature) and PID 0C (engine RPM).
+A response containing `41 00` (or the compact equivalent `4100`) indicates that the ECU answered the supported-PID query. The app decodes the four-byte PID support bitmap and lists data PIDs 01–1F. The final bitmap bit (PID 20 in hexadecimal) is a continuation flag for the next support range, not a readable sensor PID. The current main-branch Bluetooth client queries only 0100; automatic requests for 0120 and later ranges are not yet integrated. It highlights PID 05 (coolant temperature) and PID 0C (engine RPM).
 
 When the ECU advertises support, the app makes one read-only request for engine RPM (`010C`) and coolant temperature (`0105`). RPM is decoded as `(256 × A + B) / 4`; coolant temperature is `A − 40 °C`. These are one-time values captured during connection, not continuous telemetry.
 
