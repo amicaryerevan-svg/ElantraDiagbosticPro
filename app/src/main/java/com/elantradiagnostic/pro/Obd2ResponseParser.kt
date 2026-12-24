@@ -4,7 +4,7 @@ package com.elantradiagnostic.pro
  * Decodes Mode 01 supported-PID bitmaps (four data bytes).
  *
  * [rangeStartPid] is the queried base PID: 00, 20, 40 ... E0 (hex).
- * The bitmap advertises the following 32 PIDs, most-significant bit first.
+ * The bitmap's final bit announces the next range; it is not a data PID.
  */
 internal object Obd2ResponseParser {
 
@@ -15,41 +15,47 @@ internal object Obd2ResponseParser {
     }
 
     /**
-     * Returns absolute hexadecimal PID numbers as integers (for example 0x0C),
-     * or null when a complete, matching 41xx response is not present.
+     * Finds a complete matching 41xx + four-byte bitmap on one response line.
+     * Bytes from separate ELM327 lines are never concatenated.
      */
-    fun supportedPids(response: String, rangeStartPid: Int = 0x00): Set<Int>? {
-        validateRangeStart(rangeStartPid)
-        val header = "41%02X".format(rangeStartPid)
-        val compact = response.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }
-        val bitmap = Regex(header + "([0-9A-F]{8})").find(compact)
-            ?.groupValues?.get(1) ?: return null
-        val bytes = IntArray(4) { index ->
-            bitmap.substring(index * 2, index * 2 + 2).toInt(16)
+    private fun bitmap(response: String, rangeStartPid: Int): String? {
+        val pattern = Regex("(?<![0-9A-F])41%02X([0-9A-F]{8})(?![0-9A-F])".format(rangeStartPid))
+        for (line in response.uppercase().lineSequence()) {
+            val compactLine = line.filterNot(Char::isWhitespace)
+            val match = pattern.find(compactLine)
+            if (match != null) return match.groupValues[1]
         }
-
-        return (1..32).map { offset -> rangeStartPid + offset }
-            .filter { pid ->
-                // PID 100 is outside the standardized 8-bit PID space; the
-                // final bit of the E0 bitmap is reserved and must not be exposed.
-                if (pid > 0xFF) return@filter false
-                val offset = pid - rangeStartPid
-                val byteIndex = (offset - 1) / 8
-                val bitIndex = 7 - ((offset - 1) % 8)
-                (bytes[byteIndex] and (1 shl bitIndex)) != 0
-            }.toSet()
+        return null
     }
 
     /**
-     * Returns the next support-bitmap request base (00 -> 20 -> 40 ...),
-     * but only when the current bitmap's continuation bit is set.
+     * Returns absolute data PID numbers as integers, or null when a complete,
+     * matching support bitmap is absent. The 32nd bit is only a continuation flag.
+     */
+    fun supportedPids(response: String, rangeStartPid: Int = 0x00): Set<Int>? {
+        validateRangeStart(rangeStartPid)
+        val bits = bitmap(response, rangeStartPid) ?: return null
+        val bytes = IntArray(4) { index ->
+            bits.substring(index * 2, index * 2 + 2).toInt(16)
+        }
+
+        return (1..31).filterTo(linkedSetOf()) { offset ->
+            val byteIndex = (offset - 1) / 8
+            val bitIndex = 7 - ((offset - 1) % 8)
+            (bytes[byteIndex] and (1 shl bitIndex)) != 0
+        }.mapTo(linkedSetOf()) { rangeStartPid + it }
+    }
+
+    /**
+     * Returns the next support-bitmap request base only when the final bit is set.
+     * The E0 range is terminal for standardized 8-bit Mode 01 PIDs.
      */
     fun nextRangeStart(response: String, rangeStartPid: Int = 0x00): Int? {
         validateRangeStart(rangeStartPid)
         if (rangeStartPid == 0xE0) return null
-        val supported = supportedPids(response, rangeStartPid) ?: return null
-        val continuationPid = rangeStartPid + 0x20
-        return continuationPid.takeIf { it in supported }
+        val bits = bitmap(response, rangeStartPid) ?: return null
+        val lastByte = bits.substring(6, 8).toInt(16)
+        return (rangeStartPid + 0x20).takeIf { (lastByte and 0x01) != 0 }
     }
 
     fun describeSupportedPids(supportedPids: Set<Int>): String {
