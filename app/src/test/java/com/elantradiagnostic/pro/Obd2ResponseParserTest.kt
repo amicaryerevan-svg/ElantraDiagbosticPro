@@ -38,22 +38,27 @@ class Obd2ResponseParserTest {
         val supported = requireNotNull(Obd2ResponseParser.supportedPids("4100FFFFFFFF"))
 
         assertEquals((1..31).toSet(), supported)
-        assertFalse(32 in supported)
+        assertFalse(0x20 in supported)
     }
 
     @Test
-    fun detectsContinuationFlagWithoutExposingItAsSensor() {
-        assertEquals(true, Obd2ResponseParser.hasNextSupportRange("41 00 00 00 00 01"))
-        assertEquals(false, Obd2ResponseParser.hasNextSupportRange("410000000000"))
-        assertNull(Obd2ResponseParser.hasNextSupportRange("NO DATA"))
-        assertNull(Obd2ResponseParser.hasNextSupportRange("41 00 00 00 01"))
+    fun decodesSecondRangeWithoutReportingItsBoundaryBitAsPid() {
+        assertEquals((0x21..0x3F).toSet(), Obd2ResponseParser.supportedPids("41 20 FF FF FF FF", 0x20))
+        assertEquals(0x40, Obd2ResponseParser.nextRangeStart("41 20 00 00 00 01", 0x20))
+    }
+
+    @Test
+    fun continuationIsReadFromBitmapBoundaryBit() {
+        assertEquals(0x20, Obd2ResponseParser.nextRangeStart("41 00 00 00 00 01"))
+        assertNull(Obd2ResponseParser.nextRangeStart("41 00 00 00 00 00"))
+        assertNull(Obd2ResponseParser.nextRangeStart("NO DATA"))
     }
 
     @Test
     fun doesNotJoinPartialBitmapBytesAcrossResponseLines() {
         val response = "41 00 BE 3E\r\nA8 13\r\n>"
         assertNull(Obd2ResponseParser.supportedPids(response))
-        assertNull(Obd2ResponseParser.hasNextSupportRange(response))
+        assertNull(Obd2ResponseParser.nextRangeStart(response))
     }
 
     @Test
@@ -62,5 +67,22 @@ class Obd2ResponseParserTest {
         val supported = requireNotNull(Obd2ResponseParser.supportedPids(response))
         assertTrue(5 in supported)
         assertTrue(12 in supported)
+    }
+
+    @Test
+    fun finalStandardRangeDoesNotExposeReservedPid100OrContinue() {
+        assertEquals((0xE1..0xFF).toSet(), Obd2ResponseParser.supportedPids("41 E0 FF FF FF FF", 0xE0))
+        assertNull(Obd2ResponseParser.nextRangeStart("41 E0 FF FF FF FF", 0xE0))
+    }
+
+    @Test
+    fun rejectsMismatchedRangeHeaderAndInvalidBase() {
+        assertNull(Obd2ResponseParser.supportedPids("41 00 FF FF FF FF", 0x20))
+        try {
+            Obd2ResponseParser.supportedPids("4100FFFFFFFF", 0x10)
+            throw AssertionError("Expected invalid range to be rejected")
+        } catch (_: IllegalArgumentException) {
+            // Expected: only standardized 0x20-aligned support ranges are accepted.
+        }
     }
 }
