@@ -92,7 +92,7 @@ class Obd2ResponseParserTest {
         val result = Obd2ResponseParser.discoverSupportedPids { command ->
             commands += command
             when (command) {
-                "0100" -> "41 00 00 00 80 01"
+                "0100" -> "41 00 10 00 00 01"
                 "0120" -> "41 20 80 00 00 00"
                 else -> error("Unexpected command: $command")
             }
