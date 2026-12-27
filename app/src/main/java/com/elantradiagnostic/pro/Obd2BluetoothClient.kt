@@ -14,9 +14,9 @@ import java.util.concurrent.Executors
 /**
  * Minimal read-only ELM327 client for already-paired Bluetooth Classic SPP adapters.
  *
- * It performs the ELM initialization sequence, reads supported standard PIDs, takes
- * one-time RPM/coolant snapshots, and retrieves stored Mode 03 DTCs. It does not
- * clear trouble codes or send actuator/control commands.
+ * It initializes ELM327, discovers standard Mode 01 PID ranges sequentially,
+ * takes one-time RPM/coolant snapshots, and retrieves stored Mode 03 DTCs.
+ * It does not clear trouble codes or send actuator/control commands.
  */
 internal class Obd2BluetoothClient : AutoCloseable {
 
@@ -54,39 +54,40 @@ internal class Obd2BluetoothClient : AutoCloseable {
                     }
                 }
 
-                // Mode 01 / PID 00 reads which standard live-data PIDs are supported.
+                // Discover support ranges in order. exchange() returns only after the
+                // ELM327 prompt, so no subsequent command can consume a late response.
                 stage = Obd2OperationStage.ECU_REQUEST
-                val ecuResponse = exchange(input, output, "0100", 12_000L)
-                val livePidResponses = linkedMapOf<Int, String>()
-                val supportedPids = Obd2ResponseParser.supportedPids(ecuResponse)
-
-                // Read only two standard, non-actuating Mode 01 PIDs, and only when
-                // the ECU explicitly reports support for them. This is a one-time
-                // snapshot, not a polling loop or a driver-facing live display.
-                if (supportedPids != null) {
-                    for (pid in listOf(0x0C, 0x05)) {
-                        if (pid !in supportedPids) continue
-                        val command = "01" + pid.toString(16).uppercase().padStart(2, '0')
-                        // A command must finish with the ELM327 prompt. If it times out,
-                        // abort the transaction rather than risk assigning late bytes to
-                        // the next PID response.
-                        livePidResponses[pid] = exchange(input, output, command, 4_000L)
+                val discovery = Obd2ResponseParser.discoverSupportedPids { command ->
+                    exchange(input, output, command, 12_000L)
+                }
+                val ecuResponse = buildString {
+                    append(discovery.responses.joinToString("\r\n"))
+                    if (!discovery.completed) {
+                        append("\r\nОбнаружение PID остановлено: некорректный ответ диапазона ")
+                        append(discovery.failedRangeStart?.toString(16)?.uppercase()?.padStart(2, '0') ?: "??")
                     }
                 }
+                val supportedPids = discovery.supportedPids
+                val livePidResponses = linkedMapOf<Int, String>()
 
-                // Mode 03 is read-only and returns stored emission-related powertrain DTCs.
-                // Run it only after the ECU has answered the supported-PID handshake.
-                val dtcResponse = if (supportedPids != null) {
-                    // Keep the command stream synchronized: an incomplete reply aborts
-                    // the connection instead of allowing stale bytes into another query.
-                    exchange(input, output, "03", 8_000L)
-                } else {
-                    "Не запрашивался: корректный ответ PID 0100 не получен."
+                // Read only standard, non-actuating PIDs that were explicitly reported
+                // by a complete range response. This remains a one-time snapshot.
+                for (pid in listOf(0x0C, 0x05)) {
+                    if (pid !in supportedPids) continue
+                    val command = "01" + pid.toString(16).uppercase().padStart(2, '0')
+                    livePidResponses[pid] = exchange(input, output, command, 4_000L)
                 }
 
-                // Adapter metadata is optional and collected only after all required
-                // diagnostic requests. If a clone does not answer, the completed scan
-                // remains valid; no further command is sent after an incomplete reply.
+                // Mode 03 is read-only. Run it only if at least one valid support
+                // range was received; otherwise report that the ECU handshake failed.
+                val dtcResponse = if (discovery.responses.isNotEmpty()) {
+                    exchange(input, output, "03", 8_000L)
+                } else {
+                    "Не запрашивался: корректный ответ ЭБУ не получен."
+                }
+
+                // Adapter metadata is optional and collected only after required
+                // diagnostic requests. Unsupported metadata must not invalidate a scan.
                 val atiResponse = exchangeOptionalMetadata(input, output, "ATI", 2_000L)
                 val protocolResponse = if (atiResponse != null) {
                     exchangeOptionalMetadata(input, output, "ATDP", 2_000L)
@@ -103,9 +104,7 @@ internal class Obd2BluetoothClient : AutoCloseable {
                     val resultDeviceName =
                         device.name?.takeIf { it.isNotBlank() } ?: device.address
 
-                    // This client currently performs a one-time diagnostic snapshot, not
-                    // continuous telemetry. Release the adapter before reporting the result
-                    // so dismissing the dialog cannot leave the RFCOMM channel occupied.
+                    // Release the RFCOMM channel before reporting the one-time result.
                     closeSocket()
                     executor.shutdown()
 
@@ -121,8 +120,6 @@ internal class Obd2BluetoothClient : AutoCloseable {
                 }
             } catch (error: Exception) {
                 closeSocket()
-                // A failed attempt is terminal too. Do not leave the executor's worker
-                // alive and idle after the Activity drops its reference to this client.
                 executor.shutdown()
                 if (!closed) {
                     val fallback = when (stage) {
