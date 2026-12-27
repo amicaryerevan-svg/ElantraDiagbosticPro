@@ -92,14 +92,14 @@ class Obd2ResponseParserTest {
         val result = Obd2ResponseParser.discoverSupportedPids { command ->
             commands += command
             when (command) {
-                "0100" -> "41 00 00 00 00 01"
+                "0100" -> "41 00 00 00 80 01"
                 "0120" -> "41 20 80 00 00 00"
                 else -> error("Unexpected command: $command")
             }
         }
 
         assertEquals(listOf("0100", "0120"), commands)
-        assertEquals(setOf(0x08, 0x21), result.supportedPids)
+        assertEquals(setOf(0x04, 0x21), result.supportedPids)
         assertTrue(result.completed)
         assertNull(result.failedRangeStart)
     }
@@ -110,14 +110,14 @@ class Obd2ResponseParserTest {
         val result = Obd2ResponseParser.discoverSupportedPids { command ->
             commands += command
             when (command) {
-                "0100" -> "41 00 00 00 00 01"
+                "0100" -> "41 00 80 00 00 01"
                 "0120" -> "NO DATA"
                 else -> error("Unexpected command: $command")
             }
         }
 
         assertEquals(listOf("0100", "0120"), commands)
-        assertEquals(emptySet<Int>(), result.supportedPids)
+        assertEquals(setOf(0x01), result.supportedPids)
         assertFalse(result.completed)
         assertEquals(0x20, result.failedRangeStart)
     }
@@ -133,7 +133,7 @@ class Obd2ResponseParserTest {
 
         assertEquals(listOf("0100", "0120", "0140", "0160", "0180", "01A0", "01C0", "01E0"), commands)
         assertTrue(result.completed)
-        assertEquals((1..31).map { it }.toSet() +
+        assertEquals((1..31).toSet() +
             (0x21..0x3F) + (0x41..0x5F) + (0x61..0x7F) +
             (0x81..0x9F) + (0xA1..0xBF) + (0xC1..0xDF) + (0xE1..0xFF),
             result.supportedPids)
