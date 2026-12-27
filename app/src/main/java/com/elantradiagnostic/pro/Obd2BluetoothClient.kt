@@ -80,7 +80,7 @@ internal class Obd2BluetoothClient : AutoCloseable {
 
                 // Mode 03 is read-only. Run it only if at least one valid support
                 // range was received; otherwise report that the ECU handshake failed.
-                val dtcResponse = if (discovery.responses.isNotEmpty()) {
+                val dtcResponse = if (discovery.completed || supportedPids.isNotEmpty()) {
                     exchange(input, output, "03", 8_000L)
                 } else {
                     "Не запрашивался: корректный ответ ЭБУ не получен."
