@@ -1,6 +1,17 @@
 package com.elantradiagnostic.pro
 
 /**
+ * Result of a sequential Mode 01 supported-PID scan.
+ * Responses are retained in request order for the diagnostic report.
+ */
+internal data class PidDiscoveryResult(
+    val supportedPids: Set<Int>,
+    val responses: List<String>,
+    val completed: Boolean,
+    val failedRangeStart: Int? = null
+)
+
+/**
  * Decodes Mode 01 supported-PID bitmaps (four data bytes).
  *
  * [rangeStartPid] is the queried base PID: 00, 20, 40 ... E0 (hex).
@@ -26,6 +37,33 @@ internal object Obd2ResponseParser {
             if (match != null) return match.groupValues[1]
         }
         return null
+    }
+
+    /**
+     * Performs the Mode 01 discovery handshake in order. [exchange] must return
+     * only after the adapter's complete response prompt has been received.
+     * A malformed or missing range stops discovery; already confirmed PIDs are
+     * retained but [PidDiscoveryResult.completed] remains false.
+     */
+    fun discoverSupportedPids(exchange: (String) -> String): PidDiscoveryResult {
+        val discovered = linkedSetOf<Int>()
+        val responses = mutableListOf<String>()
+        var rangeStart = 0x00
+
+        while (true) {
+            val command = "01" + rangeStart.toString(16).uppercase().padStart(2, '0')
+            val response = exchange(command)
+            responses += response
+
+            val rangePids = supportedPids(response, rangeStart)
+                ?: return PidDiscoveryResult(discovered, responses, false, rangeStart)
+            discovered += rangePids
+
+            val nextRange = nextRangeStart(response, rangeStart)
+                ?: return PidDiscoveryResult(discovered, responses, true)
+
+            rangeStart = nextRange
+        }
     }
 
     /**
