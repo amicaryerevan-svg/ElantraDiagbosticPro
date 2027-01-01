@@ -132,8 +132,8 @@ class MainActivity : Activity() {
             requestLocalAudioAccess()
         }
 
-        addButton(layout, "▶  Открыть YouTube") {
-            openYouTube()
+        addButton(layout, "🎵  Открыть YouTube Music") {
+            openYouTubeMusic()
         }
 
         addButton(layout, "🔌  Подключить ELM327 Bluetooth") {
@@ -192,33 +192,33 @@ class MainActivity : Activity() {
         setContentView(scroll)
     }
 
-    private fun openYouTube() {
+    private fun openYouTubeMusic() {
         android.app.AlertDialog.Builder(this)
-            .setTitle("Обычный YouTube")
+            .setTitle("Официальный YouTube Music")
             .setMessage(
-                "Откроется официальное приложение YouTube на телефоне. Используй видео только на парковке. " +
-                    "Обычный Android Auto не передаёт произвольное видео YouTube на штатный экран, " +
-                    "а это приложение не снимает блокировки видеопоказа во время движения."
+                "Откроется официальное приложение YouTube Music на телефоне. " +
+                    "Для Android Auto используй его собственную поддерживаемую медиаслужбу и системные команды управления аудио. " +
+                    "Elantra Diagnostic Pro не извлекает и не транслирует потоки YouTube Music."
             )
             .setNegativeButton("Отмена", null)
-            .setPositiveButton("Открыть YouTube") { _, _ ->
-                val launchIntent = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+            .setPositiveButton("Открыть YouTube Music") { _, _ ->
+                val launchIntent = packageManager.getLaunchIntentForPackage("com.google.android.apps.youtube.music")
                 if (launchIntent != null) {
                     try {
                         startActivity(launchIntent)
                     } catch (_: Exception) {
-                        showInfo("YouTube", "Не удалось открыть приложение YouTube.")
+                        showInfo("YouTube Music", "Не удалось открыть приложение YouTube Music.")
                     }
                 } else {
                     showInfo(
-                        "YouTube не установлен",
-                        "Установи официальное приложение YouTube из Google Play."
+                        "YouTube Music не установлен",
+                        "Установи официальное приложение YouTube Music из Google Play."
                     )
                     try {
                         startActivity(
                             Intent(
                                 Intent.ACTION_VIEW,
-                                Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.youtube")
+                                Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.apps.youtube.music")
                             )
                         )
                     } catch (_: Exception) {
