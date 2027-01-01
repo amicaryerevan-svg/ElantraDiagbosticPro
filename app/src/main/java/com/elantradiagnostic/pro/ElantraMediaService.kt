@@ -70,12 +70,22 @@ class ElantraMediaService : MediaLibraryService() {
         ): ListenableFuture<List<MediaItem>> {
             // Resolve legacy media IDs against MediaStore without blocking the player thread.
             return submitLibraryTask(fallback = { emptyList() }) {
-                val availableItems = queryLocalAudio().associateBy { it.mediaId }
-                val resolvedIds = MediaLibraryItemResolver.resolveIds(
-                    mediaItems.map { it.mediaId },
-                    availableItems.keys
-                )
-                resolvedIds.mapNotNull(availableItems::get).map(::withAlbumArtwork)
+                val availableItems = queryLocalAudio()
+                val searchQuery = mediaItems.firstNotNullOfOrNull {
+                    it.requestMetadata.searchQuery?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                }
+                if (searchQuery != null) {
+                    LocalMediaSearch.bestMatch(availableItems, searchQuery)
+                        ?.let { listOf(withAlbumArtwork(it)) }
+                        ?: emptyList()
+                } else {
+                    val byId = availableItems.associateBy { it.mediaId }
+                    val resolvedIds = MediaLibraryItemResolver.resolveIds(
+                        mediaItems.map { it.mediaId },
+                        byId.keys
+                    )
+                    resolvedIds.mapNotNull(byId::get).map(::withAlbumArtwork)
+                }
             }
         }
 
