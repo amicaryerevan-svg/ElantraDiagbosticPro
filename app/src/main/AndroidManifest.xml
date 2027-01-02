@@ -16,7 +16,7 @@
         android:maxSdkVersion="32" />
 
     <queries>
-        <package android:name="com.google.android.youtube" />
+        <package android:name="com.google.android.apps.youtube.music" />
     </queries>
 
     <application
